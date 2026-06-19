@@ -1,0 +1,1876 @@
+openapi: 3.0.3
+info:
+  title: QAlbum 家庭云相册 API
+  description: |
+    QAlbum 是一款面向核心小家庭（2-4人）的家庭云相册 Web 应用。
+    后端基于 Go 实现，支持相册管理、照片上传/移动/删除、回收站、成员管理等核心功能。
+
+    ## 通用说明
+
+    - **基础路径**: `/api/v1`
+    - **认证方式**: JWT Bearer Token（登录后获得）
+    - **请求格式**: JSON（上传接口使用 `multipart/form-data`）
+    - **响应格式**: 统一包裹 `ApiResponse`
+    - **分页参数**: `page`（从 1 开始）、`pageSize`（默认 20）
+    - **日期格式**: ISO 8601（如 `2026-06-19T12:00:00Z`）
+    - **文件大小**: 单张照片最大 20MB，支持格式 JPG/PNG/WebP/HEIC
+    - **回收站**: 删除的内容保留 30 天，到期自动清理
+  version: 1.0.0
+  contact:
+    name: QAlbum Team
+
+servers:
+  - url: /api/v1
+    description: 基础路径
+
+paths:
+
+  # ──────────────────────────────────────
+  #  认证 API
+  # ──────────────────────────────────────
+
+  /auth/register:
+    post:
+      summary: 用户注册
+      description: 注册新用户，注册后状态为 `pending`，需管理员审核激活
+      tags: [认证]
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              name: 张三
+              email: zhangsan@family.com
+              password: "123456"
+      responses:
+        '200':
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/User'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: "usr_abc123"
+                  name: 张三
+                  email: zhangsan@family.com
+                  avatar: ""
+                  role: member
+                  status: pending
+                  joinedAt: "2026-06-19T12:00:00Z"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: 邮箱已被注册
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      code:
+                        type: integer
+                        example: 40002
+                      message:
+                        type: string
+                        example: 该邮箱已被注册
+
+  /auth/login:
+    post:
+      summary: 用户登录
+      description: 使用邮箱和密码登录，返回 JWT Token 和用户信息
+      tags: [认证]
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: zhangsan@family.com
+              password: "123456"
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          token:
+                            type: string
+                            description: JWT Token
+                            example: eyJhbGciOiJIUzI1NiIs...
+                          user:
+                            $ref: '#/components/schemas/User'
+              example:
+                code: 0
+                message: ok
+                data:
+                  token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  user:
+                    id: "usr_abc123"
+                    name: 张三
+                    email: zhangsan@family.com
+                    role: admin
+                    status: active
+                    joinedAt: "2026-06-19T12:00:00Z"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: 邮箱或密码错误
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      code:
+                        type: integer
+                        example: 40003
+                      message:
+                        type: string
+                        example: 邮箱或密码错误
+
+  /auth/logout:
+    post:
+      summary: 用户登出
+      description: 使当前 JWT Token 失效
+      tags: [认证]
+      operationId: logoutUser
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 登出成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        nullable: true
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      summary: 获取当前用户
+      description: 获取当前登录用户的详细信息
+      tags: [认证]
+      operationId: getCurrentUser
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 当前用户信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/User'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: "usr_abc123"
+                  name: 张三
+                  email: zhangsan@family.com
+                  role: admin
+                  status: active
+                  joinedAt: "2026-06-19T12:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/users:
+    get:
+      summary: 获取所有成员
+      description: 管理员获取云空间所有成员列表
+      tags: [认证, 成员管理]
+      operationId: listUsers
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 成员列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+              example:
+                code: 0
+                message: ok
+                data:
+                  - id: "usr_admin"
+                    name: 管理员
+                    email: admin@family.com
+                    role: admin
+                    status: active
+                    joinedAt: "2026-01-01T00:00:00Z"
+                  - id: "usr_abc123"
+                    name: 张三
+                    email: zhangsan@family.com
+                    role: member
+                    status: active
+                    joinedAt: "2026-06-19T12:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/users/pending:
+    get:
+      summary: 获取待审核列表
+      description: 管理员获取所有待审核的注册申请
+      tags: [认证, 成员管理]
+      operationId: listPendingUsers
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 待审核列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+              example:
+                code: 0
+                message: ok
+                data:
+                  - id: "usr_pending_001"
+                    name: 李四
+                    email: lisi@family.com
+                    role: member
+                    status: pending
+                    joinedAt: "2026-06-18T08:30:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /auth/users/{userId}/approve:
+    put:
+      summary: 批准成员加入
+      description: 管理员审核通过用户的注册申请，状态变为 `active`
+      tags: [成员管理]
+      operationId: approveUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 用户 ID
+          example: "usr_pending_001"
+      responses:
+        '200':
+          description: 批准成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/User'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: "usr_pending_001"
+                  name: 李四
+                  email: lisi@family.com
+                  role: member
+                  status: active
+                  joinedAt: "2026-06-18T08:30:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 用户不存在
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      code:
+                        type: integer
+                        example: 40004
+                      message:
+                        type: string
+                        example: 用户不存在
+
+  /auth/users/{userId}:
+    delete:
+      summary: 拒绝/移除成员
+      description: 管理员拒绝注册申请，或从云空间移除已有成员
+      tags: [成员管理]
+      operationId: removeUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 用户 ID
+          example: "usr_pending_001"
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        nullable: true
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ──────────────────────────────────────
+  #  云空间 API
+  # ──────────────────────────────────────
+
+  /space:
+    get:
+      summary: 获取云空间信息
+      description: 获取当前云空间的详细信息（名称、管理员、成员数、照片数等）
+      tags: [云空间]
+      operationId: getSpace
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 云空间信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Space'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: "space_001"
+                  name: 我们的家
+                  description: 温馨小家庭的相册空间
+                  coverUrl: "/static/covers/default.jpg"
+                  adminId: "usr_admin"
+                  memberCount: 4
+                  photoCount: 128
+                  storageUsed: 2147483648
+                  createdAt: "2026-01-01T00:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    put:
+      summary: 更新云空间设置
+      description: 管理员更新云空间的名称、描述或封面
+      tags: [云空间]
+      operationId: updateSpace
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpaceUpdateRequest'
+            example:
+              name: 温馨小家
+              description: 记录我们的美好瞬间
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Space'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /space/stats:
+    get:
+      summary: 存储用量统计
+      description: 获取云空间的存储使用情况统计
+      tags: [云空间]
+      operationId: getSpaceStats
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 存储统计
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SpaceStats'
+              example:
+                code: 0
+                message: ok
+                data:
+                  totalStorage: 10737418240
+                  usedStorage: 2147483648
+                  photoCount: 128
+                  albumCount: 8
+                  trashCount: 5
+                  trashSize: 52428800
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ──────────────────────────────────────
+  #  相册 API
+  # ──────────────────────────────────────
+
+  /albums:
+    get:
+      summary: 相册列表
+      description: 获取云空间内所有相册列表，支持列表/平铺模式切换
+      tags: [相册]
+      operationId: listAlbums
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: mode
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [list, grid]
+          description: 视图模式（前端偏好，后端不影响数据返回）
+          example: list
+      responses:
+        '200':
+          description: 相册列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Album'
+              example:
+                code: 0
+                message: ok
+                data:
+                  - id: "alb_001"
+                    name: 2026 春节
+                    description: 春节团圆照片
+                    coverPhotoId: "photo_001"
+                    photoCount: 24
+                    createdAt: "2026-02-10T00:00:00Z"
+                    updatedAt: "2026-02-15T12:00:00Z"
+                    members:
+                      - id: "usr_admin"
+                        name: 管理员
+                        email: admin@family.com
+                        role: admin
+                        status: active
+                        joinedAt: "2026-01-01T00:00:00Z"
+                  - id: "alb_002"
+                    name: 春日郊游
+                    description: ""
+                    coverPhotoId: "photo_025"
+                    photoCount: 15
+                    createdAt: "2026-04-05T00:00:00Z"
+                    updatedAt: "2026-04-05T12:00:00Z"
+                    members:
+                      - id: "usr_admin"
+                        name: 管理员
+                        email: admin@family.com
+                        role: admin
+                        status: active
+                        joinedAt: "2026-01-01T00:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      summary: 创建相册
+      description: 创建一个新的相册
+      tags: [相册]
+      operationId: createAlbum
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlbumCreateRequest'
+            example:
+              name: 夏日旅行
+              description: 今年夏天去海边的照片
+      responses:
+        '200':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Album'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: "alb_003"
+                  name: 夏日旅行
+                  description: 今年夏天去海边的照片
+                  coverPhotoId: ""
+                  photoCount: 0
+                  createdAt: "2026-06-19T12:00:00Z"
+                  updatedAt: "2026-06-19T12:00:00Z"
+                  members:
+                    - id: "usr_admin"
+                      name: 管理员
+                      email: admin@family.com
+                      role: admin
+                      status: active
+                      joinedAt: "2026-01-01T00:00:00Z"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /albums/{albumId}:
+    get:
+      summary: 相册详情
+      description: 获取指定相册的详细信息，包含成员列表
+      tags: [相册]
+      operationId: getAlbum
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 相册 ID
+          example: "alb_001"
+      responses:
+        '200':
+          description: 相册详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Album'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      summary: 更新相册
+      description: 更新相册的名称、描述或封面照片
+      tags: [相册]
+      operationId: updateAlbum
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 相册 ID
+          example: "alb_001"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlbumUpdateRequest'
+            example:
+              name: 2026 春节更新
+              description: 补了一些新照片
+              coverPhotoId: "photo_010"
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Album'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      summary: 删除相册
+      description: 删除指定相册（软删除，移至回收站，保留 30 天）
+      tags: [相册]
+      operationId: deleteAlbum
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 相册 ID
+          example: "alb_001"
+      responses:
+        '200':
+          description: 删除成功，已移入回收站
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        nullable: true
+              example:
+                code: 0
+                message: ok
+                data:
+                  expiresAt: "2026-07-19T12:00:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ──────────────────────────────────────
+  #  照片 API
+  # ──────────────────────────────────────
+
+  /photos:
+    get:
+      summary: 照片列表
+      description: 获取照片列表，可通过 albumId 过滤
+      tags: [照片]
+      operationId: listPhotos
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: albumId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 相册 ID（不传则返回所有照片）
+          example: "alb_001"
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页照片列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaginatedPhotos'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - id: "photo_001"
+                      albumId: "alb_001"
+                      fileName: "IMG_20260210_001.jpg"
+                      url: "/static/photos/alb_001/IMG_20260210_001.jpg"
+                      thumbnailUrl: "/static/thumbnails/alb_001/IMG_20260210_001.jpg"
+                      size: 3145728
+                      width: 4032
+                      height: 3024
+                      uploadedAt: "2026-02-10T10:00:00Z"
+                      uploadedBy: "usr_admin"
+                  total: 24
+                  page: 1
+                  pageSize: 20
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    delete:
+      summary: 批量删除照片
+      description: 批量删除照片（软删除，移至回收站，保留 30 天）
+      tags: [照片]
+      operationId: deletePhotos
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [photoIds]
+              properties:
+                photoIds:
+                  type: array
+                  items:
+                    type: string
+                  description: 要删除的照片 ID 列表
+                  example: ["photo_001", "photo_002"]
+            example:
+              photoIds: ["photo_001", "photo_002"]
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          deletedCount:
+                            type: integer
+                            example: 2
+                          expiresAt:
+                            type: string
+                            format: date-time
+                            description: 自动清理日期
+                            example: "2026-07-19T12:00:00Z"
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /photos/timeline:
+    get:
+      summary: 时光轴
+      description: 按年月分组倒序展示全部照片，用于时光轴首页
+      tags: [照片]
+      operationId: getTimeline
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 时光轴数据
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            year:
+                              type: integer
+                              description: 年份
+                              example: 2026
+                            month:
+                              type: integer
+                              description: 月份（1-12）
+                              example: 2
+                            photos:
+                              type: array
+                              items:
+                                $ref: '#/components/schemas/Photo'
+              example:
+                code: 0
+                message: ok
+                data:
+                  - year: 2026
+                    month: 6
+                    photos:
+                      - id: "photo_050"
+                        albumId: "alb_002"
+                        fileName: "IMG_20260601_001.jpg"
+                        url: "/static/photos/alb_002/IMG_20260601_001.jpg"
+                        thumbnailUrl: "/static/thumbnails/alb_002/IMG_20260601_001.jpg"
+                        size: 4194304
+                        width: 4032
+                        height: 3024
+                        uploadedAt: "2026-06-01T09:00:00Z"
+                        uploadedBy: "usr_admin"
+                  - year: 2026
+                    month: 2
+                    photos:
+                      - id: "photo_001"
+                        albumId: "alb_001"
+                        fileName: "IMG_20260210_001.jpg"
+                        url: "/static/photos/alb_001/IMG_20260210_001.jpg"
+                        thumbnailUrl: "/static/thumbnails/alb_001/IMG_20260210_001.jpg"
+                        size: 3145728
+                        width: 4032
+                        height: 3024
+                        uploadedAt: "2026-02-10T10:00:00Z"
+                        uploadedBy: "usr_admin"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /photos/search:
+    get:
+      summary: 搜索照片
+      description: 按照片文件名或上传日期搜索照片
+      tags: [照片]
+      operationId: searchPhotos
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+          description: 搜索关键词（匹配文件名）
+          example: "春节"
+        - name: dateFrom
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+          description: 起始日期
+          example: "2026-01-01"
+        - name: dateTo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+          description: 结束日期
+          example: "2026-12-31"
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 搜索结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaginatedPhotos'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - id: "photo_010"
+                      albumId: "alb_001"
+                      fileName: "春节大合照.jpg"
+                      url: "/static/photos/alb_001/春节大合照.jpg"
+                      thumbnailUrl: "/static/thumbnails/alb_001/春节大合照.jpg"
+                      size: 5242880
+                      width: 4032
+                      height: 3024
+                      uploadedAt: "2026-02-10T12:00:00Z"
+                      uploadedBy: "usr_admin"
+                  total: 1
+                  page: 1
+                  pageSize: 20
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /photos/{photoId}:
+    get:
+      summary: 照片详情
+      description: 获取单张照片的详细信息
+      tags: [照片]
+      operationId: getPhoto
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: photoId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 照片 ID
+          example: "photo_001"
+      responses:
+        '200':
+          description: 照片详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Photo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /photos/upload:
+    post:
+      summary: 上传照片
+      description: 上传照片到指定相册（支持多选，单次最多 20 张）
+      tags: [照片]
+      operationId: uploadPhotos
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files, albumId]
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+                  description: 照片文件（支持 JPG、PNG、WebP、HEIC，单张最大 20MB）
+                albumId:
+                  type: string
+                  description: 目标相册 ID
+                  example: "alb_001"
+      responses:
+        '200':
+          description: 上传成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          uploaded:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Photo'
+                          failed:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                fileName:
+                                  type: string
+                                error:
+                                  type: string
+              example:
+                code: 0
+                message: ok
+                data:
+                  uploaded:
+                    - id: "photo_051"
+                      albumId: "alb_001"
+                      fileName: "IMG_20260619_001.jpg"
+                      url: "/static/photos/alb_001/IMG_20260619_001.jpg"
+                      thumbnailUrl: "/static/thumbnails/alb_001/IMG_20260619_001.jpg"
+                      size: 3145728
+                      width: 4032
+                      height: 3024
+                      uploadedAt: "2026-06-19T12:00:00Z"
+                      uploadedBy: "usr_admin"
+                  failed: []
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: 文件大小超过限制
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      code:
+                        type: integer
+                        example: 40005
+                      message:
+                        type: string
+                        example: 单张照片大小不能超过 20MB
+
+  /photos/move:
+    put:
+      summary: 批量移动照片
+      description: 将照片批量移动到指定目标相册
+      tags: [照片]
+      operationId: movePhotos
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhotoMoveRequest'
+            example:
+              photoIds: ["photo_001", "photo_002", "photo_003"]
+              targetAlbumId: "alb_002"
+      responses:
+        '200':
+          description: 移动成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          movedCount:
+                            type: integer
+                            example: 3
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 照片或目标相册不存在
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      code:
+                        type: integer
+                        example: 40004
+                      message:
+                        type: string
+                        example: 部分照片或目标相册不存在
+
+  # ──────────────────────────────────────
+  #  回收站 API
+  # ──────────────────────────────────────
+
+  /trash:
+    get:
+      summary: 回收站列表
+      description: 获取回收站内容，支持按类型过滤
+      tags: [回收站]
+      operationId: listTrash
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [photo, album]
+          description: 筛选类型（不传则返回全部）
+          example: photo
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 回收站列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/PaginatedResponse'
+                          - type: object
+                            properties:
+                              items:
+                                type: array
+                                items:
+                                  $ref: '#/components/schemas/TrashItem'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - id: "trash_001"
+                      originalAlbumId: "alb_001"
+                      originalAlbumName: 2026 春节
+                      photo:
+                        id: "photo_001"
+                        albumId: "alb_001"
+                        fileName: "IMG_20260210_001.jpg"
+                        url: "/static/photos/alb_001/IMG_20260210_001.jpg"
+                        thumbnailUrl: "/static/thumbnails/alb_001/IMG_20260210_001.jpg"
+                        size: 3145728
+                        width: 4032
+                        height: 3024
+                        uploadedAt: "2026-02-10T10:00:00Z"
+                        uploadedBy: "usr_admin"
+                      deletedAt: "2026-06-19T12:00:00Z"
+                      expiresAt: "2026-07-19T12:00:00Z"
+                  total: 1
+                  page: 1
+                  pageSize: 20
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    delete:
+      summary: 清空回收站
+      description: 永久清除回收站中所有内容（不可恢复）
+      tags: [回收站]
+      operationId: emptyTrash
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 清空成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        nullable: true
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /trash/restore-all:
+    post:
+      summary: 批量恢复全部
+      description: 将回收站中的所有内容恢复到原相册
+      tags: [回收站]
+      operationId: restoreAllTrash
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 恢复成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          restoredCount:
+                            type: integer
+                            example: 5
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /trash/{itemId}:
+    delete:
+      summary: 永久删除单条
+      description: 从回收站中永久删除指定条目（不可恢复）
+      tags: [回收站]
+      operationId: permanentlyDeleteTrashItem
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 回收站条目 ID
+          example: "trash_001"
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        nullable: true
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /trash/{itemId}/restore:
+    post:
+      summary: 恢复单条记录
+      description: 将指定回收站条目恢复到原相册
+      tags: [回收站]
+      operationId: restoreTrashItem
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 回收站条目 ID
+          example: "trash_001"
+      responses:
+        '200':
+          description: 恢复成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Photo'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: "photo_001"
+                  albumId: "alb_001"
+                  fileName: "IMG_20260210_001.jpg"
+                  url: "/static/photos/alb_001/IMG_20260210_001.jpg"
+                  thumbnailUrl: "/static/thumbnails/alb_001/IMG_20260210_001.jpg"
+                  size: 3145728
+                  width: 4032
+                  height: 3024
+                  uploadedAt: "2026-02-10T10:00:00Z"
+                  uploadedBy: "usr_admin"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "在请求头中添加 `Authorization: Bearer <token>`"
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+      description: 页码（从 1 开始）
+      example: 1
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: 每页数量
+      example: 20
+
+  schemas:
+    # ── 统一响应包裹 ──
+    ApiResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          description: 业务状态码（0 表示成功，非 0 表示错误）
+          example: 0
+        message:
+          type: string
+          description: 状态消息
+          example: ok
+        data:
+          description: 响应数据（具体类型视接口而定）
+      required:
+        - code
+        - message
+
+    PaginatedResponse:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: 总记录数
+          example: 100
+        page:
+          type: integer
+          description: 当前页码
+          example: 1
+        pageSize:
+          type: integer
+          description: 每页数量
+          example: 20
+
+    # ── 用户 ──
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          description: 用户 ID
+          example: "usr_abc123"
+        name:
+          type: string
+          description: 用户昵称
+          example: 张三
+        email:
+          type: string
+          format: email
+          description: 邮箱地址
+          example: zhangsan@family.com
+        avatar:
+          type: string
+          description: 头像 URL
+          example: "/static/avatars/default.png"
+        role:
+          type: string
+          enum: [admin, member]
+          description: 角色（admin=管理员，member=普通成员）
+          example: member
+        status:
+          type: string
+          enum: [pending, active]
+          description: 状态（pending=待审核，active=已激活）
+          example: active
+        joinedAt:
+          type: string
+          format: date-time
+          description: 加入时间
+          example: "2026-06-19T12:00:00Z"
+      required:
+        - id
+        - name
+        - email
+        - role
+        - status
+        - joinedAt
+
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: 用户昵称
+          example: 张三
+        email:
+          type: string
+          format: email
+          description: 邮箱地址
+          example: zhangsan@family.com
+        password:
+          type: string
+          minLength: 6
+          maxLength: 128
+          description: 登录密码
+          example: "123456"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          description: 邮箱地址
+          example: zhangsan@family.com
+        password:
+          type: string
+          description: 登录密码
+          example: "123456"
+
+    # ── 云空间 ──
+    Space:
+      type: object
+      properties:
+        id:
+          type: string
+          description: 云空间 ID
+          example: "space_001"
+        name:
+          type: string
+          description: 云空间名称
+          example: 我们的家
+        description:
+          type: string
+          description: 云空间描述
+          example: 温馨小家庭的相册空间
+        coverUrl:
+          type: string
+          description: 封面图片 URL
+          example: "/static/covers/default.jpg"
+        adminId:
+          type: string
+          description: 管理员用户 ID
+          example: "usr_admin"
+        memberCount:
+          type: integer
+          description: 成员总数
+          example: 4
+        photoCount:
+          type: integer
+          description: 照片总数
+          example: 128
+        storageUsed:
+          type: integer
+          description: 已用存储空间（字节）
+          example: 2147483648
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+          example: "2026-01-01T00:00:00Z"
+      required:
+        - id
+        - name
+        - adminId
+        - memberCount
+        - photoCount
+        - storageUsed
+        - createdAt
+
+    SpaceUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: 云空间名称
+          example: 温馨小家
+        description:
+          type: string
+          maxLength: 200
+          description: 云空间描述
+          example: 记录我们的美好瞬间
+        coverUrl:
+          type: string
+          description: 封面图片 URL
+          example: "/static/covers/new-cover.jpg"
+
+    SpaceStats:
+      type: object
+      properties:
+        totalStorage:
+          type: integer
+          description: 总存储容量（字节）
+          example: 10737418240
+        usedStorage:
+          type: integer
+          description: 已用存储（字节）
+          example: 2147483648
+        photoCount:
+          type: integer
+          description: 照片总数
+          example: 128
+        albumCount:
+          type: integer
+          description: 相册总数
+          example: 8
+        trashCount:
+          type: integer
+          description: 回收站条目数
+          example: 5
+        trashSize:
+          type: integer
+          description: 回收站占用空间（字节）
+          example: 52428800
+      required:
+        - totalStorage
+        - usedStorage
+        - photoCount
+        - albumCount
+        - trashCount
+        - trashSize
+
+    # ── 相册 ──
+    Album:
+      type: object
+      properties:
+        id:
+          type: string
+          description: 相册 ID
+          example: "alb_001"
+        name:
+          type: string
+          description: 相册名称
+          example: 2026 春节
+        description:
+          type: string
+          description: 相册描述
+          example: 春节团圆照片
+        coverPhotoId:
+          type: string
+          nullable: true
+          description: 封面照片 ID（为空时使用默认封面）
+          example: "photo_001"
+        photoCount:
+          type: integer
+          description: 照片数量
+          example: 24
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+          example: "2026-02-10T00:00:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          description: 最后更新时间
+          example: "2026-02-15T12:00:00Z"
+        members:
+          type: array
+          description: 共同编辑成员列表
+          items:
+            $ref: '#/components/schemas/User'
+      required:
+        - id
+        - name
+        - photoCount
+        - createdAt
+        - updatedAt
+        - members
+
+    AlbumCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 相册名称
+          example: 夏日旅行
+        description:
+          type: string
+          maxLength: 500
+          description: 相册描述
+          example: 今年夏天去海边的照片
+
+    AlbumUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 相册名称
+          example: 2026 春节更新
+        description:
+          type: string
+          maxLength: 500
+          description: 相册描述
+          example: 补了一些新照片
+        coverPhotoId:
+          type: string
+          nullable: true
+          description: 封面照片 ID（传空字符串移除封面）
+          example: "photo_010"
+
+    # ── 照片 ──
+    Photo:
+      type: object
+      properties:
+        id:
+          type: string
+          description: 照片 ID
+          example: "photo_001"
+        albumId:
+          type: string
+          description: 所属相册 ID
+          example: "alb_001"
+        fileName:
+          type: string
+          description: 原始文件名
+          example: "IMG_20260210_001.jpg"
+        url:
+          type: string
+          format: uri
+          description: 原图访问 URL
+          example: "/static/photos/alb_001/IMG_20260210_001.jpg"
+        thumbnailUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: 缩略图 URL
+          example: "/static/thumbnails/alb_001/IMG_20260210_001.jpg"
+        size:
+          type: integer
+          description: 文件大小（字节）
+          example: 3145728
+        width:
+          type: integer
+          nullable: true
+          description: 图片宽度（像素）
+          example: 4032
+        height:
+          type: integer
+          nullable: true
+          description: 图片高度（像素）
+          example: 3024
+        uploadedAt:
+          type: string
+          format: date-time
+          description: 上传时间
+          example: "2026-02-10T10:00:00Z"
+        uploadedBy:
+          type: string
+          description: 上传者用户 ID
+          example: "usr_admin"
+      required:
+        - id
+        - albumId
+        - fileName
+        - url
+        - size
+        - uploadedAt
+        - uploadedBy
+
+    PaginatedPhotos:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedResponse'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Photo'
+
+    PhotoMoveRequest:
+      type: object
+      required: [photoIds, targetAlbumId]
+      properties:
+        photoIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: 要移动的照片 ID 列表
+          example: ["photo_001", "photo_002"]
+        targetAlbumId:
+          type: string
+          description: 目标相册 ID
+          example: "alb_002"
+
+    # ── 回收站 ──
+    TrashItem:
+      type: object
+      properties:
+        id:
+          type: string
+          description: 回收站条目 ID
+          example: "trash_001"
+        originalAlbumId:
+          type: string
+          description: 来源相册 ID
+          example: "alb_001"
+        originalAlbumName:
+          type: string
+          description: 来源相册名称
+          example: 2026 春节
+        photo:
+          $ref: '#/components/schemas/Photo'
+        deletedAt:
+          type: string
+          format: date-time
+          description: 删除时间
+          example: "2026-06-19T12:00:00Z"
+        expiresAt:
+          type: string
+          format: date-time
+          description: 自动清理时间（删除时间 + 30 天）
+          example: "2026-07-19T12:00:00Z"
+      required:
+        - id
+        - originalAlbumId
+        - originalAlbumName
+        - photo
+        - deletedAt
+        - expiresAt
+
+  responses:
+    Unauthorized:
+      description: 未认证或 Token 已失效
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ApiResponse'
+              - type: object
+                properties:
+                  code:
+                    type: integer
+                    example: 40010
+                  message:
+                    type: string
+                    example: 未登录或 Token 已过期
+    Forbidden:
+      description: 权限不足
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ApiResponse'
+              - type: object
+                properties:
+                  code:
+                    type: integer
+                    example: 40011
+                  message:
+                    type: string
+                    example: 权限不足，需要管理员权限
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ApiResponse'
+              - type: object
+                properties:
+                  code:
+                    type: integer
+                    example: 40004
+                  message:
+                    type: string
+                    example: 请求的资源不存在
+    ValidationError:
+      description: 请求参数校验失败
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ApiResponse'
+              - type: object
+                properties:
+                  code:
+                    type: integer
+                    example: 40001
+                  message:
+                    type: string
+                    example: 参数错误：name 为必填项
